@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}Carrinho — {{ APP_NAME }}{% endblock %}
+{% block page_eyebrow %}Venda{% endblock %}
+{% block page_title %}Carrinho{% endblock %}
+{% block page_subtitle %}Revise os itens selecionados e finalize a venda{% endblock %}
+
+{% block content %}
+<div class="table-wrapper">
+    <table id="tabelaCarrinho">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Descrição</th>
+                <th>Marca</th>
+                <th>Tamanho</th>
+                <th>Fornecedor</th>
+                <th>Qtd</th>
+                <th>V. Venda</th>
+                <th>Subtotal</th>
+                <th>Ações</th>
+            </tr>
+        </thead>
+        <tbody id="tabela-carrinho">
+            <tr><td colspan="9" class="empty-state"><p>Carregando...</p></td></tr>
+        </tbody>
+    </table>
+</div>
+
+<div class="cart-summary" id="cartSummary">
+    <div>
+        <div class="cart-total-label">Total a receber</div>
+        <div class="cart-total-value mono" id="cartTotal">R$ 0,00</div>
+    </div>
+    <div class="cart-actions">
+        <button class="btn btn-ghost" id="btnEsvaziar" onclick="esvaziarCarrinho()">Esvaziar carrinho</button>
+        <button class="btn btn-primary" id="btnFinalizar" onclick="finalizarVenda()">Finalizar Venda</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let itensCarrinho = [];
+let sincronizando = false;
+
+function precoVenda(p) {
+    return Number(p.valor_venda) > 0 ? Number(p.valor_venda) : Number(p.valor_bazar || 0);
+}
+
+function subtotal(p) {
+    return precoVenda(p) * (p.quantidade || 1);
+}
+
+async function carregarCarrinho() {
+    if (sincronizando) return;
+    sincronizando = true;
+    try {
+        const ids = carrinhoGet();
+        if (ids.length === 0) {
+            itensCarrinho = [];
+            renderCarrinho();
+            return;
+        }
+        const todas = await api("/api/pecas?filtro=todas");
+        const mapa = new Map(todas.map(p => [p.id, p]));
+
+        const itens = [];
+        const idsValidos = [];
+        const idsRemovidos = [];
+        for (const id of ids) {
+            const p = mapa.get(id);
+            if (!p || p.vendida) {
+                idsRemovidos.push(id);
+                continue;
+            }
+            itens.push(p);
+            idsValidos.push(id);
+        }
+
+        if (idsRemovidos.length > 0) {
+            carrinhoSet(idsValidos);
+            toast(`${idsRemovidos.length} item(ns) removido(s) do carrinho (indisponível)`, "info");
+        }
+
+        itensCarrinho = itens;
+        renderCarrinho();
+    } catch (e) {
+        toast("Erro ao carregar carrinho", "error");
+    } finally {
+        sincronizando = false;
+    }
+}
+
+function renderCarrinho() {
+    const tbody = document.getElementById("tabela-carrinho");
+    const totalEl = document.getElementById("cartTotal");
+    const btnFinalizar = document.getElementById("btnFinalizar");
+    const btnEsvaziar = document.getElementById("btnEsvaziar");
+
+    if (itensCarrinho.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-state"><p>Seu carrinho está vazio</p></td></tr>`;
+        totalEl.textContent = formatBRL(0);
+        btnFinalizar.disabled = true;
+        btnEsvaziar.disabled = true;
+        return;
+    }
+
+    btnFinalizar.disabled = false;
+    btnEsvaziar.disabled = false;
+
+    tbody.innerHTML = itensCarrinho.map(p => `
+        <tr>
+            <td class="mono" style="color:var(--gray-500)">#${p.id}</td>
+            <td><strong style="color:var(--ink)">${esc(p.descricao)}</strong></td>
+            <td>${esc(p.marca || '—')}</td>
+            <td>${esc(p.tamanho || '—')}</td>
+            <td>${esc(p.fornecedor_nome)}</td>
+            <td class="mono">${p.quantidade}</td>
+            <td class="mono">${formatBRL(precoVenda(p))}</td>
+            <td class="mono"><strong>${formatBRL(subtotal(p))}</strong></td>
+            <td>
+                <button class="btn-icon" onclick="removerDoCarrinho(${p.id})" title="Remover do carrinho">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                </button>
+            </td>
+        </tr>
+    `).join("");
+
+    const total = itensCarrinho.reduce((s, p) => s + subtotal(p), 0);
+    totalEl.textContent = formatBRL(total);
+}
+
+function esc(s) {
+    const d = document.createElement("div");
+    d.textContent = s;
+    return d.innerHTML;
+}
+
+function removerDoCarrinho(id) {
+    carrinhoRemover(id);
+    itensCarrinho = itensCarrinho.filter(p => p.id !== id);
+    renderCarrinho();
+    toast("Item removido", "info");
+}
+
+function esvaziarCarrinho() {
+    if (itensCarrinho.length === 0) return;
+    if (!confirm("Esvaziar o carrinho?")) return;
+    carrinhoLimpar();
+    itensCarrinho = [];
+    renderCarrinho();
+    toast("Carrinho esvaziado", "info");
+}
+
+async function finalizarVenda() {
+    if (itensCarrinho.length === 0) return;
+    const total = itensCarrinho.reduce((s, p) => s + subtotal(p), 0);
+    if (!confirm(`Finalizar venda de ${itensCarrinho.length} item(ns) — Total: ${formatBRL(total)}?`)) return;
+
+    const ids = itensCarrinho.map(p => p.id);
+    try {
+        const res = await api("/api/pecas/vender-lote", {
+            method: "POST",
+            body: { ids },
+        });
+        carrinhoLimpar();
+        itensCarrinho = [];
+        renderCarrinho();
+        toast(`${res.total} item(ns) vendido(s) com sucesso!`, "success");
+    } catch (e) {
+        toast("Erro ao finalizar venda: " + e.message, "error");
+    }
+}
+
+window.addEventListener("carrinho:atualizado", carregarCarrinho);
+
+carregarCarrinho();
+</script>
+{% endblock %}

@@ -1,0 +1,22 @@
+# Blueprint do Render (https://render.com) — deploy gratuito.
+# No painel do Render: New > Blueprint > aponte para este repositório.
+#
+# O plano "free" tem filesystem efêmero: o SQLite é recriado a cada
+# restart/deploy, o que já funciona como "reset automático" da demo.
+services:
+  - type: web
+    name: vitrine-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 60
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.0"
+      - key: DEMO_MODE
+        value: "1"
+      - key: APP_NAME
+        value: Vitrine
+      - key: APP_TAGLINE
+        value: Gestão de Brechó & Consignação

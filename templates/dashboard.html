@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — {{ APP_NAME }}{% endblock %}
+{% block page_eyebrow %}Visão geral{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+{% block page_subtitle %}Acompanhe o desempenho do seu closet{% endblock %}
+
+{% block content %}
+<div class="kpi-grid" id="kpi-grid">
+    <!-- filled by JS -->
+</div>
+
+<div class="section-row">
+    <div class="section-card">
+        <div class="section-title"><span class="dot"></span> Vendas por Período</div>
+        <div class="chart-bars" id="chart-vendas">
+            <div class="empty-state"><p>Sem dados de vendas</p></div>
+        </div>
+    </div>
+    <div class="section-card">
+        <div class="section-title"><span class="dot"></span> Top Fornecedores</div>
+        <ul class="rank-list" id="rank-fornecedores">
+            <li class="empty-state"><p>Sem dados</p></li>
+        </ul>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadDashboard() {
+    try {
+        const d = await api("/api/dashboard");
+        renderKPIs(d);
+        renderChart(d.vendas_chart);
+        renderRank(d.top_fornecedores);
+    } catch (e) {
+        toast("Erro ao carregar dashboard: " + e.message, "error");
+    }
+}
+
+function renderKPIs(d) {
+    const cards = [
+        // Estoque
+        { label: "Total de Peças", value: formatNum(d.total_pecas), cls: "" },
+        { label: "Peças em Estoque", value: formatNum(d.pecas_estoque), cls: "blue" },
+        { label: "Peças Vendidas", value: formatNum(d.pecas_vendidas), cls: "green" },
+        { label: "Valor em Estoque", value: formatBRL(d.valor_estoque), cls: "purple" },
+        { label: "Custo do Estoque", value: formatBRL(d.custo_estoque), cls: "amber" },
+        // Vendas
+        { label: "Total Vendido", value: formatBRL(d.total_venda), cls: "green" },
+        { label: "Custo das Vendas", value: formatBRL(d.custo_vendas), cls: "red" },
+        { label: "Ticket Médio", value: formatBRL(d.ticket_medio), cls: "purple" },
+        // Custos do mês
+        { label: "Custos Fixos (mês)", value: formatBRL(d.custos_fixos || 0), cls: "amber" },
+        { label: "Custos Variáveis (mês)", value: formatBRL(d.custos_variaveis || 0), cls: "purple" },
+        // Resultado
+        { label: "Lucro Bruto", value: formatBRL(d.lucro_bruto || 0), cls: (d.lucro_bruto || 0) >= 0 ? "green" : "red" },
+        { label: "Lucro Líquido", value: formatBRL(d.lucro_liquido), cls: d.lucro_liquido >= 0 ? "green" : "red" },
+        { label: "Margem", value: d.margem + "%", cls: d.margem >= 0 ? "green" : "red" },
+    ];
+
+    const grid = document.getElementById("kpi-grid");
+    grid.innerHTML = cards.map(c => `
+        <div class="kpi-card">
+            <div class="kpi-label">${c.label}</div>
+            <div class="kpi-value ${c.cls}">${c.value}</div>
+        </div>
+    `).join("");
+}
+
+function renderChart(data) {
+    const el = document.getElementById("chart-vendas");
+    if (!data || data.length === 0) return;
+
+    const max = Math.max(...data.map(d => d.total));
+    el.innerHTML = data.map(d => {
+        const h = max > 0 ? Math.max(4, (d.total / max) * 160) : 4;
+        return `
+        <div class="chart-bar-group">
+            <div class="chart-bar-value">${formatBRL(d.total)}</div>
+            <div class="chart-bar" style="height:${h}px" title="${d.qtd} pecas"></div>
+            <div class="chart-bar-label">${d.periodo}</div>
+        </div>`;
+    }).join("");
+}
+
+function renderRank(data) {
+    const el = document.getElementById("rank-fornecedores");
+    if (!data || data.length === 0) return;
+    el.innerHTML = data.map((f, i) => `
+        <li class="rank-item">
+            <div class="rank-num">${i + 1}</div>
+            <div class="rank-info">
+                <div class="rank-name">${f.nome}</div>
+                <div class="rank-sub">${f.qtd} peças vendidas</div>
+            </div>
+            <div class="rank-value">${formatBRL(f.total)}</div>
+        </li>
+    `).join("");
+}
+
+loadDashboard();
+</script>
+{% endblock %}

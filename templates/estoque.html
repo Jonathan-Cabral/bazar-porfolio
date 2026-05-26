@@ -1,0 +1,394 @@
+{% extends "base.html" %}
+{% block title %}Estoque — {{ APP_NAME }}{% endblock %}
+{% block page_eyebrow %}Coleção{% endblock %}
+{% block page_title %}Estoque{% endblock %}
+{% block page_subtitle %}Gerencie suas peças, valores e vendas{% endblock %}
+
+{% block header_actions %}
+<button class="btn btn-primary" onclick="abrirFormPeca()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Nova Peça
+</button>
+{% endblock %}
+
+{% block content %}
+<div class="filter-bar">
+    <button class="filter-btn active" data-filtro="todas" onclick="setFiltro(this)">Todas</button>
+    <button class="filter-btn" data-filtro="estoque" onclick="setFiltro(this)">Em Estoque</button>
+    <button class="filter-btn" data-filtro="vendidas" onclick="setFiltro(this)">Vendidas</button>
+    <div class="spacer"></div>
+    <input type="text" class="search-input" placeholder="Buscar por ID, descrição ou fornecedor..." id="searchInput" oninput="filtrarTabela()">
+</div>
+
+<div class="table-scroll-top" id="tableScrollTop">
+    <div class="table-scroll-top-inner" id="tableScrollTopInner"></div>
+</div>
+<div class="table-wrapper" id="tableWrapper">
+    <table id="tabelaEstoque">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Descrição</th>
+                <th>Marca</th>
+                <th>Tamanho</th>
+                <th>Fornecedor</th>
+                <th>Qtd</th>
+                <th>V. Compra</th>
+                <th>V. Venda</th>
+                <th>Repasse</th>
+                <th>Lucro</th>
+                <th>Status</th>
+                <th>Data Compra</th>
+                <th>Data Venda</th>
+                <th>Ações</th>
+            </tr>
+        </thead>
+        <tbody id="tabela-pecas">
+            <tr><td colspan="14" class="empty-state"><p>Carregando...</p></td></tr>
+        </tbody>
+    </table>
+</div>
+
+<div class="pagination" id="pagination">
+    <div class="pagination-info">
+        <label for="pageSizeSelect">Por página:</label>
+        <select id="pageSizeSelect" class="page-size-select" onchange="alterarPageSize(this.value)">
+            <option value="10">10</option>
+            <option value="25" selected>25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+        </select>
+        <span id="paginationSummary" class="pagination-summary"></span>
+    </div>
+    <div class="pagination-controls">
+        <button class="btn-icon pag-btn" id="btnPrev" onclick="mudarPagina(-1)" title="Página anterior" aria-label="Página anterior">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <span class="pagination-label" id="paginationLabel">1 / 1</span>
+        <button class="btn-icon pag-btn" id="btnNext" onclick="mudarPagina(1)" title="Próxima página" aria-label="Próxima página">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let pecas = [];
+let fornecedores = [];
+let filtroAtual = "todas";
+let paginaAtual = 1;
+let pageSize = 25;
+
+async function carregarFornecedores() {
+    fornecedores = await api("/api/fornecedores");
+}
+
+async function carregarPecas() {
+    try {
+        pecas = await api(`/api/pecas?filtro=${filtroAtual}`);
+        paginaAtual = 1;
+        renderTabela(pecas);
+    } catch (e) {
+        toast("Erro ao carregar peças", "error");
+    }
+}
+
+function renderTabela(lista) {
+    const tbody = document.getElementById("tabela-pecas");
+    const busca = (document.getElementById("searchInput").value || "").toLowerCase();
+
+    // Filtro atualizado para incluir o ID na busca
+    const filtered = busca
+        ? lista.filter(p => 
+            p.id.toString().includes(busca) || 
+            p.descricao.toLowerCase().includes(busca) || 
+            p.fornecedor_nome.toLowerCase().includes(busca)
+          )
+        : lista;
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="14" class="empty-state"><p>Nenhuma peça encontrada</p></td></tr>`;
+        atualizarPaginacao(0, 0, 0, 0);
+        sincronizarLarguraScroll();
+        return;
+    }
+
+    const totalPaginas = Math.max(1, Math.ceil(filtered.length / pageSize));
+    if (paginaAtual > totalPaginas) paginaAtual = totalPaginas;
+    if (paginaAtual < 1) paginaAtual = 1;
+
+    const inicio = (paginaAtual - 1) * pageSize;
+    const fim = Math.min(inicio + pageSize, filtered.length);
+    const pagina = filtered.slice(inicio, fim);
+
+    tbody.innerHTML = pagina.map(p => `
+        <tr>
+            <td class="mono" style="color:var(--gray-500)">#${p.id}</td>
+            <td><strong style="color:var(--ink)">${esc(p.descricao)}</strong></td>
+            <td>${esc(p.marca || '—')}</td>
+            <td>${esc(p.tamanho || '—')}</td>
+            <td>${esc(p.fornecedor_nome)}</td>
+            <td class="mono">${p.quantidade}</td>
+            <td class="mono">${formatBRL(p.valor_compra)}</td>
+            <td class="mono">${formatBRL(p.valor_venda || p.valor_bazar)}</td>
+            <td class="mono">${formatBRL(p.valor_repasse)}</td>
+            <td class="mono ${p.vendida ? (p.lucro >= 0 ? 'positive' : 'negative') : ''}">${p.vendida ? formatBRL(p.lucro) : '—'}</td>
+            <td>${p.vendida
+                ? '<span class="badge badge-vendida">Vendida</span>'
+                : '<span class="badge badge-estoque">Em estoque</span>'
+            }</td>
+            <td>${formatDate(p.data_compra)}</td>
+            <td>${formatDate(p.data_venda)}</td>
+            <td>
+                <div style="display:flex;gap:6px;align-items:center">
+                    ${!p.vendida
+                        ? `<button class="btn btn-success btn-sm" onclick="venderPeca(${p.id})" title="Marcar como vendida">Vender</button>`
+                        : `<button class="btn btn-ghost btn-sm" onclick="devolverPeca(${p.id})" title="Devolver ao estoque">Devolver</button>`
+                    }
+                    ${!p.vendida ? `
+                    <button class="btn-cart ${carrinhoTem(p.id) ? 'active' : ''}" data-cart-id="${p.id}" onclick="toggleCarrinho(${p.id})" title="${carrinhoTem(p.id) ? 'Remover do carrinho' : 'Adicionar ao carrinho'}">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+                    </button>` : ''}
+                    <button class="btn-icon" onclick="abrirFormPeca(${p.id})" title="Editar">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    </button>
+                    <button class="btn-icon" onclick="deletarPeca(${p.id})" title="Excluir">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    </button>
+                </div>
+            </td>
+        </tr>
+    `).join("");
+
+    atualizarPaginacao(filtered.length, totalPaginas, inicio + 1, fim);
+    sincronizarLarguraScroll();
+}
+
+function atualizarPaginacao(total, totalPaginas, inicio, fim) {
+    const label = document.getElementById("paginationLabel");
+    const summary = document.getElementById("paginationSummary");
+    const prev = document.getElementById("btnPrev");
+    const next = document.getElementById("btnNext");
+
+    if (total === 0) {
+        label.textContent = "0 / 0";
+        summary.textContent = "Nenhum registro";
+        prev.disabled = true;
+        next.disabled = true;
+        return;
+    }
+
+    label.textContent = `${paginaAtual} / ${totalPaginas}`;
+    summary.textContent = `${inicio}–${fim} de ${total}`;
+    prev.disabled = paginaAtual <= 1;
+    next.disabled = paginaAtual >= totalPaginas;
+}
+
+function mudarPagina(delta) {
+    paginaAtual += delta;
+    renderTabela(pecas);
+}
+
+function alterarPageSize(valor) {
+    pageSize = parseInt(valor) || 25;
+    paginaAtual = 1;
+    renderTabela(pecas);
+}
+
+function sincronizarLarguraScroll() {
+    const tabela = document.getElementById("tabelaEstoque");
+    const inner = document.getElementById("tableScrollTopInner");
+    if (!tabela || !inner) return;
+    inner.style.width = tabela.scrollWidth + "px";
+}
+
+function configurarScrollSuperior() {
+    const topo = document.getElementById("tableScrollTop");
+    const wrapper = document.getElementById("tableWrapper");
+    if (!topo || !wrapper) return;
+    let sincronizando = false;
+    topo.addEventListener("scroll", () => {
+        if (sincronizando) { sincronizando = false; return; }
+        sincronizando = true;
+        wrapper.scrollLeft = topo.scrollLeft;
+    });
+    wrapper.addEventListener("scroll", () => {
+        if (sincronizando) { sincronizando = false; return; }
+        sincronizando = true;
+        topo.scrollLeft = wrapper.scrollLeft;
+    });
+    window.addEventListener("resize", sincronizarLarguraScroll);
+}
+
+function esc(s) {
+    const d = document.createElement("div");
+    d.textContent = s;
+    return d.innerHTML;
+}
+
+function setFiltro(btn) {
+    document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    filtroAtual = btn.dataset.filtro;
+    carregarPecas();
+}
+
+function filtrarTabela() {
+    paginaAtual = 1;
+    renderTabela(pecas);
+}
+
+function formHTML(p) {
+    const opts = fornecedores.map(f =>
+        `<option value="${f.id}" ${p && p.fornecedor_id === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`
+    ).join("");
+
+    return `
+    <div class="form-grid">
+        <div class="form-group full">
+            <label class="form-label">Descrição</label>
+            <input class="form-input" id="f-descricao" value="${p ? esc(p.descricao) : ''}" placeholder="Ex: Blusa florida P">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Marca</label>
+            <input class="form-input" id="f-marca" value="${p ? esc(p.marca || '') : ''}" placeholder="Ex: Farm">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Tamanho</label>
+            <input class="form-input" id="f-tamanho" value="${p ? esc(p.tamanho || '') : ''}" placeholder="P / M / G">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Fornecedor</label>
+            <select class="form-select" id="f-fornecedor">
+                <option value="">Selecione...</option>
+                ${opts}
+            </select>
+        </div>
+        <div class="form-group">
+            <label class="form-label">Quantidade</label>
+            <input class="form-input" type="number" id="f-quantidade" value="${p ? p.quantidade : 1}" min="1">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Valor Compra (R$)</label>
+            <input class="form-input" type="number" step="0.01" id="f-valor-compra" value="${p ? p.valor_compra : ''}">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Valor Venda (R$)</label>
+            <input class="form-input" type="number" step="0.01" id="f-valor-venda" value="${p ? p.valor_venda : ''}">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Valor Repasse (R$)</label>
+            <input class="form-input" type="number" step="0.01" id="f-valor-repasse" value="${p ? p.valor_repasse : ''}">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Data Compra</label>
+            <input class="form-input" type="date" id="f-data-compra" value="${p ? p.data_compra : new Date().toISOString().slice(0,10)}">
+        </div>
+        <div class="form-actions">
+            <button class="btn btn-ghost" onclick="fecharModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick="salvarPeca(${p ? p.id : 'null'})">${p ? 'Salvar' : 'Cadastrar'}</button>
+        </div>
+    </div>`;
+}
+
+async function abrirFormPeca(id) {
+    await carregarFornecedores();
+    let peca = null;
+    if (id) peca = pecas.find(p => p.id === id);
+    abrirModal(id ? "Editar Peça" : "Nova Peça", formHTML(peca));
+}
+
+async function salvarPeca(id) {
+    const valorCompra = parseFloat(document.getElementById("f-valor-compra").value) || 0;
+    const valorVendaInput = parseFloat(document.getElementById("f-valor-venda").value);
+    const valorVenda = !isNaN(valorVendaInput) && valorVendaInput > 0
+        ? valorVendaInput
+        : +(valorCompra * 1.3).toFixed(2);
+    const valorRepasseInput = parseFloat(document.getElementById("f-valor-repasse").value);
+    const valorRepasse = !isNaN(valorRepasseInput) && valorRepasseInput > 0
+        ? valorRepasseInput
+        : +(valorCompra * 0.5).toFixed(2);
+
+    const data = {
+        descricao: document.getElementById("f-descricao").value.trim(),
+        marca: document.getElementById("f-marca").value.trim(),
+        tamanho: document.getElementById("f-tamanho").value.trim(),
+        fornecedor_id: parseInt(document.getElementById("f-fornecedor").value),
+        quantidade: parseInt(document.getElementById("f-quantidade").value) || 1,
+        valor_compra: valorCompra,
+        valor_venda: valorVenda,
+        valor_bazar: valorVenda,
+        valor_repasse: valorRepasse,
+        data_compra: document.getElementById("f-data-compra").value,
+    };
+
+    if (!data.descricao) { toast("Preencha a descrição", "error"); return; }
+    if (!data.fornecedor_id) { toast("Selecione o fornecedor", "error"); return; }
+
+    try {
+        if (id) {
+            await api(`/api/pecas/${id}`, { method: "PUT", body: data });
+            toast("Peça atualizada", "success");
+        } else {
+            await api("/api/pecas", { method: "POST", body: data });
+            toast("Peça cadastrada", "success");
+        }
+        fecharModal();
+        carregarPecas();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+function toggleCarrinho(id) {
+    if (carrinhoTem(id)) {
+        carrinhoRemover(id);
+        toast("Removido do carrinho", "info");
+    } else {
+        carrinhoAdicionar(id);
+        toast("Adicionado ao carrinho", "success");
+    }
+    renderTabela(pecas);
+}
+
+async function venderPeca(id) {
+    if (!confirm("Marcar esta peça como vendida?")) return;
+    try {
+        await api(`/api/pecas/${id}/vender`, { method: "POST" });
+        carrinhoRemover(id);
+        toast("Peça vendida!", "success");
+        carregarPecas();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+async function devolverPeca(id) {
+    if (!confirm("Devolver esta peça ao estoque?")) return;
+    try {
+        await api(`/api/pecas/${id}/devolver`, { method: "POST" });
+        toast("Peça devolvida ao estoque", "info");
+        carregarPecas();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+async function deletarPeca(id) {
+    if (!confirm("Excluir esta peça permanentemente?")) return;
+    try {
+        await api(`/api/pecas/${id}`, { method: "DELETE" });
+        carrinhoRemover(id);
+        toast("Peça excluída", "info");
+        carregarPecas();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+configurarScrollSuperior();
+carregarFornecedores();
+carregarPecas();
+</script>
+{% endblock %}

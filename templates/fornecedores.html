@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Fornecedores — {{ APP_NAME }}{% endblock %}
+{% block page_eyebrow %}Parceiros{% endblock %}
+{% block page_title %}Fornecedores{% endblock %}
+{% block page_subtitle %}Cadastro e gestão de fornecedores{% endblock %}
+{% block header_actions %}
+<button class="btn btn-primary" onclick="abrirFormFornecedor()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Novo Fornecedor
+</button>
+{% endblock %}
+
+{% block content %}
+<div class="table-wrapper">
+    <table>
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Nome</th>
+                <th>Contato</th>
+                <th>Ações</th>
+            </tr>
+        </thead>
+        <tbody id="tabela-fornecedores">
+            <tr><td colspan="4" class="empty-state"><p>Carregando...</p></td></tr>
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let fornecedores = [];
+
+async function carregarFornecedores() {
+    try {
+        fornecedores = await api("/api/fornecedores");
+        renderTabela();
+    } catch (e) {
+        toast("Erro ao carregar fornecedores", "error");
+    }
+}
+
+function esc(s) {
+    const d = document.createElement("div");
+    d.textContent = s;
+    return d.innerHTML;
+}
+
+function renderTabela() {
+    const tbody = document.getElementById("tabela-fornecedores");
+    if (fornecedores.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="empty-state"><p>Nenhum fornecedor cadastrado</p></td></tr>`;
+        return;
+    }
+    tbody.innerHTML = fornecedores.map((f, i) => `
+        <tr>
+            <td class="mono" style="color:var(--stone)">${String(i + 1).padStart(2,'0')}</td>
+            <td>
+                <a href="/fornecedores/${f.id}" class="link-fornecedor" title="Abrir tabela do fornecedor">
+                    <strong>${esc(f.nome)}</strong>
+                </a>
+            </td>
+            <td>${esc(f.contato || '—')}</td>
+            <td>
+                <div style="display:flex;gap:6px">
+                    <button class="btn-icon" onclick="abrirFormFornecedor(${f.id})" title="Editar">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    </button>
+                    <button class="btn-icon" onclick="deletarFornecedor(${f.id})" title="Excluir">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    </button>
+                </div>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function formFornecedorHTML(f) {
+    return `
+    <div class="form-grid">
+        <div class="form-group full">
+            <label class="form-label">Nome</label>
+            <input class="form-input" id="ff-nome" value="${f ? esc(f.nome) : ''}" placeholder="Nome do fornecedor">
+        </div>
+        <div class="form-group full">
+            <label class="form-label">Contato</label>
+            <input class="form-input" id="ff-contato" value="${f ? esc(f.contato || '') : ''}" placeholder="Telefone, email, etc.">
+        </div>
+        <div class="form-actions">
+            <button class="btn btn-ghost" onclick="fecharModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick="salvarFornecedor(${f ? f.id : 'null'})">${f ? 'Salvar' : 'Cadastrar'}</button>
+        </div>
+    </div>`;
+}
+
+function abrirFormFornecedor(id) {
+    let f = null;
+    if (id) f = fornecedores.find(x => x.id === id);
+    abrirModal(id ? "Editar Fornecedor" : "Novo Fornecedor", formFornecedorHTML(f));
+}
+
+async function salvarFornecedor(id) {
+    const nome = document.getElementById("ff-nome").value.trim();
+    const contato = document.getElementById("ff-contato").value.trim();
+    if (!nome) { toast("Preencha o nome", "error"); return; }
+
+    try {
+        if (id) {
+            await api(`/api/fornecedores/${id}`, { method: "PUT", body: { nome, contato } });
+            toast("Fornecedor atualizado", "success");
+        } else {
+            await api("/api/fornecedores", { method: "POST", body: { nome, contato } });
+            toast("Fornecedor cadastrado", "success");
+        }
+        fecharModal();
+        carregarFornecedores();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+async function deletarFornecedor(id) {
+    if (!confirm("Excluir este fornecedor? As pecas vinculadas poderao dar erro.")) return;
+    try {
+        await api(`/api/fornecedores/${id}`, { method: "DELETE" });
+        toast("Fornecedor excluido", "info");
+        carregarFornecedores();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+carregarFornecedores();
+</script>
+{% endblock %}

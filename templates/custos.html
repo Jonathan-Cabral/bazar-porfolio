@@ -1,0 +1,550 @@
+{% extends "base.html" %}
+{% block title %}Custos — {{ APP_NAME }}{% endblock %}
+{% block page_eyebrow %}Despesas{% endblock %}
+{% block page_title %}Controle de Custos{% endblock %}
+{% block page_subtitle %}Custos fixos, variáveis e calendário de vencimentos{% endblock %}
+
+{% block header_actions %}
+<div class="period-nav">
+    <button class="btn-icon pag-btn" onclick="mudarPeriodo(-1)" title="Mês anterior" aria-label="Mês anterior">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+    <span class="period-label" id="periodLabel">—</span>
+    <button class="btn-icon pag-btn" onclick="mudarPeriodo(1)" title="Próximo mês" aria-label="Próximo mês">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+    </button>
+    <button class="btn btn-ghost btn-sm" onclick="voltarHoje()">Hoje</button>
+</div>
+<button class="btn btn-primary" onclick="abrirFormCusto()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Novo Custo
+</button>
+{% endblock %}
+
+{% block content %}
+<div id="reminder-banner" class="reminder-banner hidden"></div>
+
+<div class="kpi-grid kpi-grid-4" id="custos-kpis"></div>
+
+<div class="section-row custos-row">
+    <div class="section-card">
+        <div class="section-title"><span class="dot"></span> Calendário de Vencimentos</div>
+        <div class="calendar" id="calendar"></div>
+    </div>
+    <div class="section-card">
+        <div class="section-title"><span class="dot"></span> Por Categoria</div>
+        <div id="categorias-chart" class="cat-list">
+            <div class="empty-state"><p>Sem custos no período</p></div>
+        </div>
+    </div>
+</div>
+
+<div class="section-card" style="margin-bottom:32px">
+    <div class="section-title"><span class="dot"></span> Por Responsável</div>
+    <div id="responsaveis-chart" class="cat-list">
+        <div class="empty-state"><p>Sem custos no período</p></div>
+    </div>
+</div>
+
+<div class="section-card" style="margin-bottom:32px">
+    <div class="section-title"><span class="dot"></span> Custos do Período</div>
+    <div class="filter-bar" style="margin-bottom:16px">
+        <button class="filter-btn active" data-filtro="todos" onclick="setFiltroCusto(this)">Todos</button>
+        <button class="filter-btn" data-filtro="recorrente" onclick="setFiltroCusto(this)">Recorrentes</button>
+        <button class="filter-btn" data-filtro="pontual" onclick="setFiltroCusto(this)">Pontuais</button>
+        <button class="filter-btn" data-filtro="pendente" onclick="setFiltroCusto(this)">Pendentes</button>
+        <div class="spacer"></div>
+        <input type="text" class="search-input" placeholder="Buscar..." id="searchCusto" oninput="renderTabela()">
+    </div>
+
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Descrição</th>
+                    <th>Categoria</th>
+                    <th>Responsável</th>
+                    <th>Tipo</th>
+                    <th>Vencimento</th>
+                    <th>Valor</th>
+                    <th>Status</th>
+                    <th>Ações</th>
+                </tr>
+            </thead>
+            <tbody id="tabela-custos">
+                <tr><td colspan="8" class="empty-state"><p>Carregando...</p></td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="section-card">
+    <div class="section-title"><span class="dot"></span> Histórico de Pagamentos</div>
+    <div id="historico-list">
+        <div class="empty-state"><p>Sem pagamentos registrados</p></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const MESES = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+];
+const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+const hoje = new Date();
+let refAno = hoje.getFullYear();
+let refMes = hoje.getMonth() + 1;
+let custos = [];
+let resumo = null;
+let calendario = null;
+let historico = [];
+let filtroCusto = "todos";
+
+function esc(s) {
+    const d = document.createElement("div");
+    d.textContent = s == null ? "" : s;
+    return d.innerHTML;
+}
+
+function chaveAtual() {
+    return `${refAno}-${String(refMes).padStart(2, "0")}`;
+}
+
+function ehMesAtual() {
+    return refAno === hoje.getFullYear() && refMes === (hoje.getMonth() + 1);
+}
+
+function mudarPeriodo(delta) {
+    let m = refMes + delta;
+    let a = refAno;
+    if (m < 1) { m = 12; a -= 1; }
+    if (m > 12) { m = 1; a += 1; }
+    refMes = m; refAno = a;
+    carregar();
+}
+
+function voltarHoje() {
+    refAno = hoje.getFullYear();
+    refMes = hoje.getMonth() + 1;
+    carregar();
+}
+
+async function carregar() {
+    document.getElementById("periodLabel").textContent = `${MESES[refMes - 1]} / ${refAno}`;
+    try {
+        const qs = `?ano=${refAno}&mes=${refMes}`;
+        const [listResp, resumoResp, calResp, histResp] = await Promise.all([
+            api(`/api/custos${qs}`),
+            api(`/api/custos/resumo${qs}`),
+            api(`/api/custos/calendario${qs}`),
+            api(`/api/custos/historico`),
+        ]);
+        custos = listResp.custos || [];
+        resumo = resumoResp;
+        calendario = calResp;
+        historico = histResp || [];
+
+        renderKPIs();
+        renderReminder();
+        renderCalendario();
+        renderCategorias();
+        renderResponsaveis();
+        renderTabela();
+        renderHistorico();
+    } catch (e) {
+        toast("Erro ao carregar custos: " + e.message, "error");
+    }
+}
+
+function renderKPIs() {
+    const grid = document.getElementById("custos-kpis");
+    const liquido = resumo.pagos;
+    const cards = [
+        { label: "Custos Fixos", value: formatBRL(resumo.fixos), cls: "amber" },
+        { label: "Custos Variáveis", value: formatBRL(resumo.variaveis), cls: "purple" },
+        { label: "Total do Mês", value: formatBRL(resumo.total), cls: "red" },
+        { label: "Pago", value: formatBRL(liquido), cls: "green" },
+        { label: "Pendente", value: formatBRL(resumo.pendentes), cls: resumo.pendentes > 0 ? "red" : "" },
+    ];
+    grid.innerHTML = cards.map(c => `
+        <div class="kpi-card">
+            <div class="kpi-label">${c.label}</div>
+            <div class="kpi-value ${c.cls}">${c.value}</div>
+        </div>
+    `).join("");
+}
+
+function renderReminder() {
+    const banner = document.getElementById("reminder-banner");
+    const recorrentesPendentes = custos.filter(c => c.tipo === "recorrente" && !c.pago).length;
+    if (ehMesAtual() && recorrentesPendentes > 0) {
+        banner.classList.remove("hidden");
+        banner.innerHTML = `
+            <div class="reminder-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+            <div class="reminder-text">
+                <strong>${recorrentesPendentes}</strong>
+                ${recorrentesPendentes === 1 ? "custo recorrente pendente" : "custos recorrentes pendentes"}
+                em <strong>${MESES[refMes - 1]} / ${refAno}</strong>.
+                <span class="reminder-sub">Marque como pago após realizar o pagamento.</span>
+            </div>
+        `;
+    } else {
+        banner.classList.add("hidden");
+        banner.innerHTML = "";
+    }
+}
+
+function renderCalendario() {
+    const el = document.getElementById("calendar");
+    const offset = (calendario.primeiro_dia_semana + 1) % 7;
+    const ultimoDia = calendario.ultimo_dia;
+
+    const eventosPorDia = {};
+    (calendario.eventos || []).forEach(ev => { eventosPorDia[ev.dia] = ev; });
+
+    const hojeNum = (refAno === hoje.getFullYear() && refMes === (hoje.getMonth() + 1))
+        ? hoje.getDate() : null;
+
+    let html = `<div class="cal-head">${DIAS_SEMANA.map(d => `<div>${d}</div>`).join("")}</div>`;
+    html += `<div class="cal-grid">`;
+    for (let i = 0; i < offset; i++) html += `<div class="cal-cell empty"></div>`;
+    for (let dia = 1; dia <= ultimoDia; dia++) {
+        const ev = eventosPorDia[dia];
+        const ehHoje = dia === hojeNum;
+        const classes = ["cal-cell"];
+        if (ehHoje) classes.push("today");
+        if (ev) classes.push("has-event");
+        const titulo = ev ? ev.itens.map(i => `${i.descricao} - ${formatBRL(i.valor)}`).join(" | ") : "";
+        html += `
+        <div class="${classes.join(' ')}" ${ev ? `onclick="abrirDia(${dia})"` : ''} title="${esc(titulo)}">
+            <div class="cal-day-num">${dia}</div>
+            ${ev ? `
+                <div class="cal-day-total">${formatBRL(ev.total)}</div>
+                <div class="cal-day-count">${ev.qtd} ${ev.qtd === 1 ? 'item' : 'itens'}</div>
+            ` : ''}
+        </div>`;
+    }
+    html += `</div>`;
+    el.innerHTML = html;
+}
+
+function abrirDia(dia) {
+    const ev = (calendario.eventos || []).find(e => e.dia === dia);
+    if (!ev) return;
+    const lista = ev.itens.map(it => `
+        <div class="day-item">
+            <div>
+                <div class="day-item-desc">${esc(it.descricao)}</div>
+                <div class="day-item-cat">${esc(it.categoria)} · ${it.tipo === 'recorrente' ? 'Recorrente' : 'Pontual'}</div>
+            </div>
+            <div class="day-item-val ${it.pago ? 'positive' : ''}">${formatBRL(it.valor)}</div>
+        </div>
+    `).join("");
+    abrirModal(`Dia ${String(dia).padStart(2, '0')}/${String(refMes).padStart(2,'0')}/${refAno}`, `
+        <div class="day-list">${lista}</div>
+        <div class="form-actions" style="border-top:1px solid var(--line-soft);padding-top:18px;margin-top:18px">
+            <button class="btn btn-ghost" onclick="fecharModal()">Fechar</button>
+        </div>
+    `);
+}
+
+function renderCategorias() {
+    const el = document.getElementById("categorias-chart");
+    const cats = (resumo.categorias || []);
+    if (!cats.length) {
+        el.innerHTML = `<div class="empty-state"><p>Sem custos no período</p></div>`;
+        return;
+    }
+    const max = Math.max(...cats.map(c => c.total));
+    const colors = ["#A8826E", "#B8915C", "#6B8E5A", "#C9A896", "#5A5450", "#B54A4A", "#8C8580"];
+    el.innerHTML = cats.map((c, i) => {
+        const pct = max > 0 ? (c.total / max) * 100 : 0;
+        const color = colors[i % colors.length];
+        return `
+        <div class="cat-row">
+            <div class="cat-row-top">
+                <span class="cat-name">${esc(c.categoria)}</span>
+                <span class="cat-val">${formatBRL(c.total)}</span>
+            </div>
+            <div class="cat-bar"><div class="cat-bar-fill" style="width:${pct}%;background:${color}"></div></div>
+        </div>`;
+    }).join("");
+}
+
+function renderResponsaveis() {
+    const el = document.getElementById("responsaveis-chart");
+    const lista = (resumo.responsaveis || []);
+    if (!lista.length) {
+        el.innerHTML = `<div class="empty-state"><p>Sem custos no período</p></div>`;
+        return;
+    }
+    const max = Math.max(...lista.map(r => r.total));
+    const total = lista.reduce((s, r) => s + r.total, 0);
+    const colors = ["#A8826E", "#6B8E5A", "#B8915C", "#C9A896", "#5A5450", "#B54A4A", "#8C8580"];
+    el.innerHTML = lista.map((r, i) => {
+        const pct = max > 0 ? (r.total / max) * 100 : 0;
+        const share = total > 0 ? Math.round((r.total / total) * 100) : 0;
+        const color = colors[i % colors.length];
+        return `
+        <div class="cat-row">
+            <div class="cat-row-top">
+                <span class="cat-name">${esc(r.responsavel)}</span>
+                <span class="cat-val">${formatBRL(r.total)} <span style="color:var(--stone);font-weight:500">· ${share}%</span></span>
+            </div>
+            <div class="cat-bar"><div class="cat-bar-fill" style="width:${pct}%;background:${color}"></div></div>
+        </div>`;
+    }).join("");
+}
+
+function setFiltroCusto(btn) {
+    document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    filtroCusto = btn.dataset.filtro;
+    renderTabela();
+}
+
+function renderTabela() {
+    const tbody = document.getElementById("tabela-custos");
+    const busca = (document.getElementById("searchCusto").value || "").toLowerCase();
+    let lista = custos.slice();
+
+    if (filtroCusto === "recorrente") lista = lista.filter(c => c.tipo === "recorrente");
+    else if (filtroCusto === "pontual") lista = lista.filter(c => c.tipo === "pontual");
+    else if (filtroCusto === "pendente") lista = lista.filter(c => !c.pago);
+
+    if (busca) {
+        lista = lista.filter(c =>
+            c.descricao.toLowerCase().includes(busca) ||
+            (c.categoria || "").toLowerCase().includes(busca) ||
+            (c.responsavel || "").toLowerCase().includes(busca)
+        );
+    }
+
+    if (!lista.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state"><p>Nenhum custo encontrado</p></td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = lista.map(c => {
+        const dia = c.tipo === "recorrente"
+            ? `Dia ${String(c.dia_vencimento || '').padStart(2,'0')}`
+            : formatDate(c.data);
+        const tipoBadge = c.tipo === "recorrente"
+            ? `<span class="badge badge-recorrente">Recorrente</span>`
+            : `<span class="badge badge-pontual">Pontual</span>`;
+        const statusBadge = c.pago
+            ? `<span class="badge badge-vendida">Pago</span>`
+            : `<span class="badge badge-pendente">Pendente</span>`;
+        const acaoPagar = c.pago
+            ? `<button class="btn btn-ghost btn-sm" onclick="desfazerPagamento(${c.id})" title="Desmarcar pagamento">Desfazer</button>`
+            : `<button class="btn btn-success btn-sm" onclick="marcarPago(${c.id})" title="Marcar como pago">Marcar Pago</button>`;
+        return `
+        <tr>
+            <td><strong style="color:var(--ink)">${esc(c.descricao)}</strong>${c.observacao ? `<div class="cat-sub">${esc(c.observacao)}</div>` : ''}</td>
+            <td>${esc(c.categoria || '—')}</td>
+            <td>${c.responsavel ? esc(c.responsavel) : '<span style="color:var(--stone)">—</span>'}</td>
+            <td>${tipoBadge}</td>
+            <td>${dia}</td>
+            <td class="mono">${formatBRL(c.valor)}</td>
+            <td>${statusBadge}</td>
+            <td>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    ${acaoPagar}
+                    <button class="btn-icon" onclick="abrirFormCusto(${c.id})" title="Editar">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    </button>
+                    <button class="btn-icon" onclick="deletarCusto(${c.id})" title="Excluir">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    </button>
+                </div>
+            </td>
+        </tr>`;
+    }).join("");
+}
+
+function renderHistorico() {
+    const el = document.getElementById("historico-list");
+    if (!historico.length) {
+        el.innerHTML = `<div class="empty-state"><p>Sem pagamentos registrados</p></div>`;
+        return;
+    }
+    el.innerHTML = historico.map(g => `
+        <details class="hist-group" ${g.ano === refAno && g.mes === refMes ? 'open' : ''}>
+            <summary>
+                <span class="hist-period">${MESES[g.mes - 1]} / ${g.ano}</span>
+                <span class="hist-total mono">${formatBRL(g.total)}</span>
+                <span class="hist-count">${g.itens.length} ${g.itens.length === 1 ? 'pagamento' : 'pagamentos'}</span>
+            </summary>
+            <div class="hist-items">
+                ${g.itens.map(i => `
+                    <div class="hist-item">
+                        <div>
+                            <div class="hist-desc">${esc(i.descricao)}</div>
+                            <div class="hist-meta">${esc(i.categoria)} · ${i.tipo === 'recorrente' ? 'Recorrente' : 'Pontual'}</div>
+                        </div>
+                        <div class="hist-val mono">${formatBRL(i.valor)}</div>
+                    </div>
+                `).join("")}
+            </div>
+        </details>
+    `).join("");
+}
+
+function responsaveisSugeridos() {
+    const set = new Set();
+    custos.forEach(c => { if (c.responsavel) set.add(c.responsavel); });
+    return Array.from(set).sort();
+}
+
+function formCustoHTML(c) {
+    const hojeStr = new Date().toISOString().slice(0, 10);
+    const tipo = c ? c.tipo : "pontual";
+    const data = c ? c.data : hojeStr;
+    const dia = c ? (c.dia_vencimento || '') : '';
+    return `
+    <div class="form-grid">
+        <div class="form-group full">
+            <label class="form-label">Descrição</label>
+            <input class="form-input" id="cu-descricao" value="${c ? esc(c.descricao) : ''}" placeholder="Ex: Aluguel da loja">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Categoria</label>
+            <input class="form-input" id="cu-categoria" list="cat-sugestoes" value="${c ? esc(c.categoria) : ''}" placeholder="Aluguel, Limpeza, Marketing...">
+            <datalist id="cat-sugestoes">
+                <option value="Aluguel"></option>
+                <option value="Energia"></option>
+                <option value="Água"></option>
+                <option value="Internet"></option>
+                <option value="Limpeza"></option>
+                <option value="Marketing"></option>
+                <option value="Funcionários"></option>
+                <option value="Sistema"></option>
+                <option value="Manutenção"></option>
+                <option value="Embalagem"></option>
+                <option value="Outros"></option>
+            </datalist>
+        </div>
+        <div class="form-group">
+            <label class="form-label">Valor (R$)</label>
+            <input class="form-input" type="number" step="0.01" id="cu-valor" value="${c ? c.valor : ''}" placeholder="0,00">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Tipo</label>
+            <select class="form-select" id="cu-tipo" onchange="atualizarCamposTipo()">
+                <option value="pontual" ${tipo === 'pontual' ? 'selected' : ''}>Pontual</option>
+                <option value="recorrente" ${tipo === 'recorrente' ? 'selected' : ''}>Recorrente (mensal)</option>
+            </select>
+        </div>
+        <div class="form-group" id="grp-data">
+            <label class="form-label">Data</label>
+            <input class="form-input" type="date" id="cu-data" value="${data}">
+        </div>
+        <div class="form-group ${tipo === 'recorrente' ? '' : 'hidden'}" id="grp-dia-venc">
+            <label class="form-label">Dia do Vencimento</label>
+            <input class="form-input" type="number" min="1" max="31" id="cu-dia" value="${dia}" placeholder="1 a 31">
+        </div>
+        <div class="form-group full">
+            <label class="form-label">Responsável pelo Pagamento</label>
+            <input class="form-input" id="cu-responsavel" list="resp-sugestoes" value="${c ? esc(c.responsavel || '') : ''}" placeholder="Quem paga este custo?">
+            <datalist id="resp-sugestoes">
+                ${responsaveisSugeridos().map(r => `<option value="${esc(r)}"></option>`).join("")}
+            </datalist>
+        </div>
+        <div class="form-group full">
+            <label class="form-label">Observação <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--stone)">(opcional)</span></label>
+            <input class="form-input" id="cu-observacao" value="${c ? esc(c.observacao || '') : ''}" placeholder="Detalhes adicionais...">
+        </div>
+        <div class="form-actions">
+            <button class="btn btn-ghost" onclick="fecharModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick="salvarCusto(${c ? c.id : 'null'})">${c ? 'Salvar' : 'Cadastrar'}</button>
+        </div>
+    </div>`;
+}
+
+function atualizarCamposTipo() {
+    const tipo = document.getElementById("cu-tipo").value;
+    document.getElementById("grp-dia-venc").classList.toggle("hidden", tipo !== "recorrente");
+}
+
+function abrirFormCusto(id) {
+    let c = null;
+    if (id) c = custos.find(x => x.id === id);
+    abrirModal(id ? "Editar Custo" : "Novo Custo", formCustoHTML(c));
+}
+
+async function salvarCusto(id) {
+    const tipo = document.getElementById("cu-tipo").value;
+    const data = {
+        descricao: document.getElementById("cu-descricao").value.trim(),
+        categoria: document.getElementById("cu-categoria").value.trim() || "Geral",
+        valor: parseFloat(document.getElementById("cu-valor").value) || 0,
+        tipo: tipo,
+        data: document.getElementById("cu-data").value,
+        responsavel: document.getElementById("cu-responsavel").value.trim(),
+        observacao: document.getElementById("cu-observacao").value.trim(),
+    };
+    if (tipo === "recorrente") {
+        data.dia_vencimento = parseInt(document.getElementById("cu-dia").value) || null;
+    }
+
+    if (!data.descricao) { toast("Preencha a descrição", "error"); return; }
+    if (data.valor <= 0) { toast("Informe um valor válido", "error"); return; }
+
+    try {
+        if (id) {
+            await api(`/api/custos/${id}`, { method: "PUT", body: data });
+            toast("Custo atualizado", "success");
+        } else {
+            await api("/api/custos", { method: "POST", body: data });
+            toast("Custo cadastrado", "success");
+        }
+        fecharModal();
+        carregar();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+async function marcarPago(id) {
+    try {
+        await api(`/api/custos/${id}/pagar`, {
+            method: "POST",
+            body: { ano: refAno, mes: refMes }
+        });
+        toast("Pagamento registrado", "success");
+        carregar();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+async function desfazerPagamento(id) {
+    if (!confirm("Desmarcar este pagamento?")) return;
+    try {
+        await api(`/api/custos/${id}/pagar?ano=${refAno}&mes=${refMes}`, { method: "DELETE" });
+        toast("Pagamento desfeito", "info");
+        carregar();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+async function deletarCusto(id) {
+    if (!confirm("Excluir este custo? O histórico de pagamentos vinculado também será removido.")) return;
+    try {
+        await api(`/api/custos/${id}`, { method: "DELETE" });
+        toast("Custo excluído", "info");
+        carregar();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+carregar();
+</script>
+{% endblock %}

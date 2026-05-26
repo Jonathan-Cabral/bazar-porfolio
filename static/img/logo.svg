@@ -1,0 +1,10 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Vitrine">
+  <rect width="64" height="64" rx="14" fill="#FAF7F2"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" stroke="#E8C5B8"/>
+  <!-- cabide -->
+  <g stroke="#A8826E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M32 20c0-2.2 1.8-4 4-4s4 1.8 4 4c0 2.2-1.8 3.2-4 4.4-1 .5-1.6 1.1-1.6 2"/>
+    <path d="M32 28 16 41.5c-1.2 1-0.5 3 1 3h30c1.5 0 2.2-2 1-3L32 28z"/>
+  </g>
+  <circle cx="32" cy="28" r="1.8" fill="#A8826E"/>
+</svg>

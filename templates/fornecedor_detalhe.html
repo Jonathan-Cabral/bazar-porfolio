@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}{{ fornecedor.nome }} — {{ APP_NAME }}{% endblock %}
+{% block page_eyebrow %}Fornecedor{% endblock %}
+{% block page_title %}{{ fornecedor.nome }}{% endblock %}
+{% block page_subtitle %}Tabela exclusiva deste fornecedor{% endblock %}
+{% block header_actions %}
+<a href="/fornecedores" class="btn btn-ghost" style="margin-right:8px">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+    Voltar
+</a>
+<button class="btn btn-primary" onclick="abrirFormRegistro()">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    Nova Peça
+</button>
+{% endblock %}
+
+{% block content %}
+<div class="table-wrapper">
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Descrição</th>
+                <th>Marca</th>
+                <th>Tamanho</th>
+                <th>Qtd</th>
+                <th>V. Fornecedor</th>
+                <th>V. Loja</th>
+                <th>Data Entrada</th>
+                <th>Status</th>
+                <th>Ações</th>
+            </tr>
+        </thead>
+        <tbody id="tabela-registros">
+            <tr><td colspan="10" class="empty-state"><p>Carregando...</p></td></tr>
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const FORNECEDOR_ID = {{ fornecedor.id }};
+let registros = [];
+
+function esc(s) {
+    const d = document.createElement("div");
+    d.textContent = s == null ? "" : s;
+    return d.innerHTML;
+}
+
+async function carregarRegistros() {
+    try {
+        registros = await api(`/api/fornecedores/${FORNECEDOR_ID}/registros`);
+        renderTabela();
+    } catch (e) {
+        toast("Erro ao carregar registros", "error");
+    }
+}
+
+function badgeStatus(status) {
+    const cls = {
+        "Fechado": "badge-fechado",
+        "Recusado": "badge-recusado",
+        "Pendente": "badge-pendente",
+    }[status] || "badge-pendente";
+    return `<span class="badge ${cls}">${esc(status)}</span>`;
+}
+
+function renderTabela() {
+    const tbody = document.getElementById("tabela-registros");
+    if (registros.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" class="empty-state"><p>Nenhuma peça registrada para este fornecedor</p></td></tr>`;
+        return;
+    }
+    tbody.innerHTML = registros.map(r => `
+        <tr>
+            <td class="mono" style="color:var(--stone)">${String(r.peca_id ?? r.id).padStart(4,'0')}</td>
+            <td><strong style="color:var(--ink)">${esc(r.descricao)}</strong></td>
+            <td>${esc(r.marca || '—')}</td>
+            <td>${esc(r.tamanho || '—')}</td>
+            <td class="mono">${r.quantidade}</td>
+            <td class="mono">${formatBRL(r.valor_fornecedor)}</td>
+            <td class="mono">${formatBRL(r.valor_loja)}</td>
+            <td>${formatDate(r.data_entrada)}</td>
+            <td>${badgeStatus(r.status)}</td>
+            <td>
+                <div style="display:flex;gap:6px;align-items:center">
+                    <button class="btn-icon" onclick="abrirFormRegistro(${r.id})" title="Editar">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    </button>
+                    <button class="btn-icon" onclick="deletarRegistro(${r.id})" title="Excluir">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    </button>
+                </div>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function formRegistroHTML(r) {
+    const hoje = new Date().toISOString().slice(0, 10);
+    const statuses = ["Pendente", "Fechado", "Recusado"];
+    const statusOpts = statuses.map(s =>
+        `<option value="${s}" ${(r && r.status === s) || (!r && s === "Pendente") ? "selected" : ""}>${s}</option>`
+    ).join("");
+
+    return `
+    <div class="form-grid">
+        ${r ? `
+        <div class="form-group">
+            <label class="form-label">ID da Peça</label>
+            <input class="form-input" value="${String(r.id).padStart(4,'0')}" disabled>
+        </div>` : ''}
+        <div class="form-group full">
+            <label class="form-label">Descrição da Peça</label>
+            <input class="form-input" id="rf-descricao" value="${r ? esc(r.descricao) : ''}" placeholder="Ex: Vestido longo">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Marca</label>
+            <input class="form-input" id="rf-marca" value="${r ? esc(r.marca) : ''}" placeholder="Ex: Farm">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Tamanho</label>
+            <input class="form-input" id="rf-tamanho" value="${r ? esc(r.tamanho) : ''}" placeholder="P / M / G / 38">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Quantidade</label>
+            <input class="form-input" type="number" id="rf-quantidade" value="${r ? r.quantidade : 1}" min="1">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Valor Fornecedor (R$)</label>
+            <input class="form-input" type="number" step="0.01" id="rf-valor-fornecedor" value="${r ? r.valor_fornecedor : ''}">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Valor Loja (R$)</label>
+            <input class="form-input" type="number" step="0.01" id="rf-valor-loja" value="${r ? r.valor_loja : ''}">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Data de Entrada</label>
+            <input class="form-input" type="date" id="rf-data-entrada" value="${r ? r.data_entrada : hoje}">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Status</label>
+            <select class="form-select" id="rf-status">
+                ${statusOpts}
+            </select>
+        </div>
+        <div class="form-actions">
+            <button class="btn btn-ghost" onclick="fecharModal()">Cancelar</button>
+            <button class="btn btn-primary" onclick="salvarRegistro(${r ? r.id : 'null'})">${r ? 'Salvar' : 'Cadastrar'}</button>
+        </div>
+    </div>`;
+}
+
+function abrirFormRegistro(id) {
+    let r = null;
+    if (id) r = registros.find(x => x.id === id);
+    abrirModal(id ? "Editar Peça" : "Nova Peça", formRegistroHTML(r));
+}
+
+async function salvarRegistro(id) {
+    const data = {
+        descricao: document.getElementById("rf-descricao").value.trim(),
+        marca: document.getElementById("rf-marca").value.trim(),
+        tamanho: document.getElementById("rf-tamanho").value.trim(),
+        quantidade: parseInt(document.getElementById("rf-quantidade").value) || 1,
+        valor_fornecedor: parseFloat(document.getElementById("rf-valor-fornecedor").value) || 0,
+        valor_loja: parseFloat(document.getElementById("rf-valor-loja").value) || 0,
+        data_entrada: document.getElementById("rf-data-entrada").value,
+        status: document.getElementById("rf-status").value,
+    };
+
+    if (!data.descricao) { toast("Preencha a descrição", "error"); return; }
+
+    try {
+        if (id) {
+            await api(`/api/registros/${id}`, { method: "PUT", body: data });
+            toast("Registro atualizado", "success");
+        } else {
+            await api(`/api/fornecedores/${FORNECEDOR_ID}/registros`, { method: "POST", body: data });
+            toast("Peça registrada", "success");
+        }
+        if (data.status === "Fechado") {
+            toast("Peça enviada ao estoque", "info");
+        }
+        fecharModal();
+        carregarRegistros();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+async function deletarRegistro(id) {
+    if (!confirm("Excluir este registro? Se estiver fechado, a peça vinculada no estoque também será removida.")) return;
+    try {
+        await api(`/api/registros/${id}`, { method: "DELETE" });
+        toast("Registro excluído", "info");
+        carregarRegistros();
+    } catch (e) {
+        toast("Erro: " + e.message, "error");
+    }
+}
+
+carregarRegistros();
+</script>
+{% endblock %}
